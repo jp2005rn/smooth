@@ -1,4 +1,4 @@
-param([string]$Exe)
+param([string]$Exe, [string]$Only = 'all')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -47,11 +47,24 @@ function Named($rx) { foreach ($t in 1..12) { $e = All | Where-Object { $_.Curre
 function Click($e, $down, $up) { if (-not $e) { '  (nothing to click)'; return }; $r = $e.Current.BoundingRectangle; $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); [M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [M]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [M]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
 function Middle($e) { Click $e 0x20 0x40 }
 function Left($e) { Click $e 2 4 }
+function Fore { $h = [M]::GetForegroundWindow(); $p = 0; [M]::GetWindowThreadProcessId($h, [ref]$p) | Out-Null; "  front: $h $((Get-Process -Id $p -ErrorAction SilentlyContinue).Name) hung=$([M]::IsHungAppWindow($h))" }
+function Open2 { [bool](All | Where-Object { $_.Current.Name -match '^(plainapp|hangapp|ghostapp|askapp|Takes the most memory)$' }) }
 function Panel { if (-not (All | Where-Object { $_.Current.Name -eq 'Takes the most memory' -or $_.Current.Name -match '^(plainapp|hangapp|ghostapp|askapp)$' })) { Left (Named '^Memory,'); [M]::SetCursorPos(900, 300) | Out-Null; Start-Sleep 4 } }
 $bad = 0
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what"; $script:bad++ } }
 function Start2($n, $how, $mb) { Start-Process "$PWD\apps\$n.exe" @($how, $mb, "$n-window") -PassThru }
 try {
+  # Does a panel stay open while a program that hangs is in front?
+  $f = Start2 hangapp hang 1600; Start-Sleep 12
+  foreach ($t in 1..3) { Fore; Left (Named '^Memory,'); Start-Sleep -Milliseconds 700; Fore; Shot "focus-$t-early"; Start-Sleep 3; Fore; "  try ${t}: panel open=$(Open2)"; Shot "focus-$t-late" }
+  $f.Kill(); Start-Sleep 2
+  if (Open2) { Left (Named '^Memory,'); Start-Sleep 2 }
+  # And with another program in front?
+  $f = Start2 hangapp hang 1600; Start-Sleep 12; $o = Start2 askapp plain 100; Start-Sleep 3
+  foreach ($t in 1..2) { Fore; Left (Named '^Memory,'); Start-Sleep 4; Fore; "  behind, try ${t}: panel open=$(Open2)"; Shot "behind-$t"; if (Open2) { break } }
+  $f.Kill(); $o.Kill(); Start-Sleep 2
+  if (Open2) { Left (Named '^Memory,'); Start-Sleep 2 }
+  if ($Only -eq 'all') {
   'names:'; All | ForEach-Object { "  [$($_.Current.Name)] $($_.Current.BoundingRectangle)" }
   $plain = Start2 plainapp plain 1500; $node = Start2 nodeapp none 1400; $ask = Start2 askapp ask 1300; Start-Sleep 4
   Panel; Shot panel
@@ -64,19 +77,20 @@ try {
   Middle (Named '^askapp$'); Start-Sleep 7; $ask.Refresh(); Check (-not $ask.HasExited) 'one that asks to save is left alone'
   Check (-not (All | Where-Object { $_.Current.Name -match 'End task' })) '... and there is no talk of ending it'; Shot ask
   $ask.Kill()
-  $hang = Start2 hangapp hang 1600; Start-Sleep 12
+  $hang = Start2 hangapp hang 1600; Start-Sleep 12; $other = Start2 plainapp plain 100; Start-Sleep 3
   [M]::Dump('hangapp'); Panel
   Middle (Named '^hangapp$'); Start-Sleep 2; Shot hung; $hang.Refresh(); Check (-not $hang.HasExited) 'one that hangs is not ended by the click'
   $end = Named 'End task'; Check ($null -ne $end) '... but there is a question'
   if ($end) { Left (Named 'Cancel'); Start-Sleep 1; $hang.Refresh(); Check (-not $hang.HasExited) 'Cancel leaves it'
     Panel; Middle (Named '^hangapp$'); Start-Sleep 2; Left (Named 'End task'); $null = $hang.WaitForExit(5000); Check $hang.HasExited 'End task ends it' }
-  if (-not $hang.HasExited) { $hang.Kill() }
+  if (-not $hang.HasExited) { $hang.Kill() }; $other.Kill(); Start-Sleep 1
   # Somebody clicks into the hanging window, and Windows puts a ghost in its place.
   $ghost = Start2 ghostapp hang 1600; Start-Sleep 4; 1..6 | ForEach-Object { [M]::SetCursorPos(150, 120) | Out-Null; [M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2 }
-  [M]::Dump('ghostapp'); Shot ghost; Panel; Shot ghost-panel
+  [M]::Dump('ghostapp'); Shot ghost; $other = Start2 plainapp plain 100; Start-Sleep 3; Panel; Shot ghost-panel
   $g = Named '^ghostapp$'; Check ($null -ne $g) 'a ghost still has its line'
   if ($g) { Middle $g; Start-Sleep 2; $e = Named 'End task'; Check ($null -ne $e) '... and its question'; Shot ghost-question; if ($e) { Left $e; $null = $ghost.WaitForExit(5000); Check $ghost.HasExited 'and it ends' } }
-  if (-not $ghost.HasExited) { $ghost.Kill() }
+  if (-not $ghost.HasExited) { $ghost.Kill() }; $other.Kill()
+  }
   $sm.Refresh(); Check (-not $sm.HasExited) 'smooth is still there'
 } finally { Shot end; Start-Process $Exe '--quit' -Wait; Get-Process plainapp, hangapp, ghostapp, askapp, nodeapp -ErrorAction SilentlyContinue | Stop-Process -Force; if (Test-Path "$home2\crash.txt") { Get-Content "$home2\crash.txt" } }
 if ($bad) { throw "$bad failed" }

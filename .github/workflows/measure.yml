@@ -1,98 +1,20 @@
-# Only for measuring branches of this fork. Never merged anywhere.
-name: measure
+name: gesture
 on:
   push:
     branches: [medicao]
-permissions:
-  contents: read
-concurrency:
-  group: measure
-  cancel-in-progress: true
+permissions: { contents: read, actions: read }
+concurrency: { group: gesture, cancel-in-progress: true }
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: official, ref: 918c62f32fd497419b26319e62b2fb2949ce5cc8 }
-          - { name: pt-br, ref: pt-br }
-          - { name: contrib, ref: middle-click-panels }
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: "${{ matrix.ref }}" }
-      - run: rustup update stable --no-self-update && rustup default stable
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: registry-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release --locked -p smooth-shell
-      - shell: bash
-        run: |
-          mkdir out && cp target/release/smooth.exe out/${{ matrix.name }}.exe
-          git rev-parse HEAD > out/${{ matrix.name }}.txt; rustc --version >> out/${{ matrix.name }}.txt
-          stat -c '%n %s' out/*.exe
-      - uses: actions/upload-artifact@v4
-        with: { name: "exe-${{ matrix.name }}", path: out }
-  size:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { pattern: "exe-*", merge-multiple: true }
-      - run: |
-          base=$(stat -c %s official.exe)
-          for f in *.exe; do s=$(stat -c %s $f); echo "SIZE $f $s $((s-base)) $(head -1 ${f%.exe}.txt)"; done
-  idle:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        name: [pt-br, contrib]
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { pattern: "exe-*", merge-multiple: true }
-      - shell: powershell
-        env: { SCRIPT: "${{ vars.MEDIR }}" }
-        run: |
-          [IO.File]::WriteAllText("$PWD\medir.ps1", $env:SCRIPT.TrimStart([char]0xFEFF), [Text.UTF8Encoding]::new($true))
-          powershell -ExecutionPolicy Bypass -File medir.ps1 -A official.exe -B ${{ matrix.name }}.exe -Minutos 5 -Voltas 2
-  pictures:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { pattern: "exe-*", merge-multiple: true }
-      - shell: powershell
-        run: |
-          mkdir pics | Out-Null
-          foreach ($e in 'official', 'contrib') { foreach ($v in 'widget-memory', 'widget-cpu', 'settings-bar', 'menu-hung') { foreach ($o in 'dark', 'light', 'pl') {
-            if ($e -eq 'official' -and $v -eq 'menu-hung') { continue }
-            $a = @('--render', $v, "pics\$e-$v-$o.png", 'scale=2'); if ($o -ne 'dark') { $a += $o }
-            $p = Start-Process ".\$e.exe" $a -Wait -PassThru -NoNewWindow; "$e $v $o -> $($p.ExitCode)"
-          } } }
-          foreach ($o in 'dark', 'light', 'pl') { mkdir "pics\layers-$o" | Out-Null; $a = @('--render', 'layers', "pics\layers-$o", 'settings-bar', 'scale=2'); if ($o -ne 'dark') { $a += $o }; Start-Process .\contrib.exe $a -Wait -NoNewWindow }
-          Start-Process .\pt-br.exe @('--render', 'settings-bar', 'pics\pt-settings-bar.png', 'scale=2', 'pt') -Wait -NoNewWindow
-          Start-Process .\pt-br.exe @('--render', 'home', 'pics\pt-home.png', 'scale=2', 'pt') -Wait -NoNewWindow
-          Get-ChildItem pics -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Hash.Substring(0,16)) $(Split-Path $_.Path -Leaf)" }
-      - uses: actions/upload-artifact@v4
-        with: { name: pictures, path: pics }
   gesture:
-    needs: build
     runs-on: windows-latest
     timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { exe: [official, contrib] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { pattern: "exe-*", merge-multiple: true }
+        with: { pattern: "exe-*", merge-multiple: true, run-id: 51980930605, github-token: "${{ github.token }}" }
       - shell: powershell
-        run: powershell -ExecutionPolicy Bypass -File .github\gesture.ps1 -Exe contrib.exe
+        run: powershell -ExecutionPolicy Bypass -File .github\gesture.ps1 -Exe ${{ matrix.exe }}.exe -Only ${{ matrix.exe == 'official' && 'focus' || 'all' }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: gesture, path: shots, if-no-files-found: ignore }
+        with: { name: "gesture-${{ matrix.exe }}", path: shots, if-no-files-found: ignore }
