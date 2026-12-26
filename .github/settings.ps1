@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 . .\.github\native.ps1
 mkdir shots -Force | Out-Null
-foreach ($v in @('dark', 'dark', 'en', 'Bar', 'Middle-click'), @('light', 'light', 'en', 'Bar', 'Middle-click'), @('pl', 'dark', 'pl', 'Pasek', 'Zamykaj')) {
+foreach ($v in @('dark', 'dark', 'en', 'Bar', 'Middle-click'), @('light', 'light', 'en', 'Bar', 'Middle-click'), @('de', 'dark', 'de', 'Leiste', 'App')) {
   $env:SMOOTH_HOME = "$PWD\s-$($v[0])"; mkdir $env:SMOOTH_HOME | Out-Null
   [IO.File]::WriteAllText("$env:SMOOTH_HOME\config.toml", "[general]`nwelcomed = true`nupdates = false`nlanguage = `"$($v[2])`"`n[look]`ntheme = `"$($v[1])`"`n[bar]`nmiddle_click_closes = true`n")
   $sm = Start-Process $Exe '--try' -PassThru; Start-Sleep 6; Start-Process $Exe -Wait; Start-Sleep 3
