@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: official, ref: 918c62f32fd497419b26319e62b2fb2949ce5cc8 }
-          - { name: meu, ref: meu }
+          - { name: official, ref: 3404d2194c7aea42f0089fa4e0d70aebfebfe65a }
+          - { name: contrib, ref: middle-click-panels }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [meu]
+        name: [contrib]
     steps:
       - uses: actions/download-artifact@v4
         with: { pattern: "exe-*", merge-multiple: true }
@@ -60,5 +60,36 @@ jobs:
         env: { SCRIPT: "${{ vars.MEDIR }}" }
         run: |
           [IO.File]::WriteAllText("$PWD\medir.ps1", $env:SCRIPT.TrimStart([char]0xFEFF), [Text.UTF8Encoding]::new($true))
-          [IO.File]::WriteAllText("$PWD\c.toml", "[general]`nwelcomed = true`nupdates = false`nlanguage = `"pt`"`n")
-          powershell -ExecutionPolicy Bypass -File medir.ps1 -Config c.toml -A official.exe -B ${{ matrix.name }}.exe -Minutos 5 -Voltas 2
+          powershell -ExecutionPolicy Bypass -File medir.ps1 -A official.exe -B ${{ matrix.name }}.exe -Minutos 5 -Voltas 2
+  pictures:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "exe-*", merge-multiple: true }
+      - shell: powershell
+        run: |
+          mkdir pics | Out-Null
+          foreach ($e in 'official', 'contrib') { foreach ($v in 'widget-memory', 'widget-cpu', 'settings-bar', 'menu-hung') { foreach ($o in 'dark', 'light', 'pl') {
+            if ($e -eq 'official' -and $v -eq 'menu-hung') { continue }
+            $a = @('--render', $v, "pics\$e-$v-$o.png", 'scale=2'); if ($o -ne 'dark') { $a += $o }
+            $p = Start-Process ".\$e.exe" $a -Wait -PassThru -NoNewWindow; "$e $v $o -> $($p.ExitCode)"
+          } } }
+          foreach ($o in 'dark', 'light', 'pl') { mkdir "pics\layers-$o" | Out-Null; $a = @('--render', 'layers', "pics\layers-$o", 'settings-bar', 'scale=2'); if ($o -ne 'dark') { $a += $o }; Start-Process .\contrib.exe $a -Wait -NoNewWindow }
+          Get-ChildItem pics -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Hash.Substring(0,16)) $(Split-Path $_.Path -Leaf)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: pictures, path: pics }
+  gesture:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "exe-*", merge-multiple: true }
+      - shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File .github\gesture.ps1 -Exe contrib.exe
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: gesture, path: shots, if-no-files-found: ignore }
