@@ -1,4 +1,4 @@
-//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" / "Dentista amanhã 15:30" → a title, a day and maybe a time.
 use crate::date::Date;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "segunda", "segunda-feira"],
+    &["tuesday", "tue", "wtorek", "wt", "terça", "terca", "terça-feira"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "quarta", "quarta-feira"],
+    &["thursday", "thu", "czwartek", "czw", "quinta", "quinta-feira"],
+    &["friday", "fri", "piątek", "piatek", "pt", "sexta", "sexta-feira"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "sábado", "sabado"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "domingo"],
 ];
 
 /// Short forms that are also ordinary words ("sun", "sat", "wed", "pt"). They count only where a day is meant, see `means_day`.
@@ -105,8 +105,8 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
         }
         if day.is_none() {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
+                "today" | "dzisiaj" | "dziś" | "dzis" | "hoje" => Some(today),
+                "tomorrow" | "jutro" | "amanhã" | "amanha" => Some(today.add(1)),
                 "pojutrze" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).filter(|_| !SHORT.contains(&low.as_str()) || means_day(&toks, i - 1)).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
@@ -131,7 +131,7 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
 }
 
 fn joiner(w: &str) -> bool {
-    ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())
+    ["at", "on", "o", "w", "we", "na", "às", "@"].contains(&w.to_lowercase().as_str())
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
@@ -208,6 +208,8 @@ mod tests {
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("Dentista amanhã às 15:30"), Some(("Dentista".into(), t.add(1), Some(930))));
+        assert_eq!(p("Almoço na quinta-feira 12:00"), Some(("Almoço".into(), t.add(7), Some(720))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
