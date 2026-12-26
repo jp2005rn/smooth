@@ -15,6 +15,7 @@ public static class M {
   [DllImport("user32.dll")] static extern bool EnumWindows(E e, IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  public static System.Collections.Generic.List<IntPtr> Of(uint pid) { var o = new System.Collections.Generic.List<IntPtr>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) o.Add(h); return true; }, IntPtr.Zero); return o; }
   public static string Dump(string part) { var o = new System.Text.StringBuilder(); EnumWindows((h, l) => { var c = new System.Text.StringBuilder(200); var t = new System.Text.StringBuilder(200); GetClassName(h, c, 200); GetWindowText(h, t, 200);
     if (t.ToString().Contains(part)) { uint p; GetWindowThreadProcessId(h, out p); int k; DwmGetWindowAttribute(h, 14, out k, 4); o.AppendLine("  window " + h + " class=" + c + " title=" + t + " pid=" + p + " visible=" + IsWindowVisible(h) + " cloaked=" + k + " hung=" + IsHungAppWindow(h)); } return true; }, IntPtr.Zero); return o.ToString(); }
 }
@@ -36,42 +37,43 @@ foreach ($n in 'plainapp', 'hangapp', 'ghostapp', 'askapp', 'nodeapp') { Add-Typ
 $script:n = 0
 function Shot($w) { $script:n++; $b = [Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save("$PWD\shots\$('{0:00}' -f $script:n)-$w.png"); $g.Dispose(); $i.Dispose() }
 $home2 = "$PWD\data"; mkdir $home2 -Force | Out-Null
-[IO.File]::WriteAllText("$home2\config.toml", "[general]`nwelcomed = true`nupdates = false`n[bar]`nmiddle_click_closes = true`n")
+[IO.File]::WriteAllText("$home2\config.toml", "[general]`nwelcomed = true`nupdates = false`n[bar]`nmiddle_click_closes = true`norder = [`"memory`", `"pill`", `"apps`"]`n")
 $env:SMOOTH_HOME = $home2
 $sm = Start-Process $Exe '--try' -PassThru; Start-Sleep 8
 if ($sm.HasExited) { throw "smooth ended: $($sm.ExitCode)" }
-$pidc = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $sm.Id
-function All { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $pidc) | ForEach-Object { $_.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $_ } }
+# Only the windows of Smooth: one that hangs would keep a search from the root waiting.
+function All { foreach ($h in [M]::Of($sm.Id)) { try { [Windows.Automation.AutomationElement]::FromHandle($h).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_ } } catch {} } }
 function Named($rx) { foreach ($t in 1..12) { $e = All | Where-Object { $_.Current.Name -match $rx } | Select-Object -First 1; if ($e) { return $e }; Start-Sleep -Milliseconds 500 }; $null }
-function Click($e, $down, $up) { $r = $e.Current.BoundingRectangle; $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); [M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [M]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [M]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
+function Click($e, $down, $up) { if (-not $e) { '  (nothing to click)'; return }; $r = $e.Current.BoundingRectangle; $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); [M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [M]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [M]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
 function Middle($e) { Click $e 0x20 0x40 }
 function Left($e) { Click $e 2 4 }
-function Panel($rx) { [M]::SetCursorPos(5, 300) | Out-Null; $e = Named "^(Memory|Processor)$|$rx"; if (-not (All | Where-Object { $_.Current.Name -match '^(plainapp|hangapp|ghostapp|askapp)$' })) { Left (Named $rx); Start-Sleep 3 } }
+function Panel { if (-not (All | Where-Object { $_.Current.Name -eq 'Takes the most memory' -or $_.Current.Name -match '^(plainapp|hangapp|ghostapp|askapp)$' })) { Left (Named '^Memory,'); [M]::SetCursorPos(900, 300) | Out-Null; Start-Sleep 4 } }
 $bad = 0
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what"; $script:bad++ } }
 function Start2($n, $how, $mb) { Start-Process "$PWD\apps\$n.exe" @($how, $mb, "$n-window") -PassThru }
 try {
   'names:'; All | ForEach-Object { "  [$($_.Current.Name)] $($_.Current.BoundingRectangle)" }
   $plain = Start2 plainapp plain 1500; $node = Start2 nodeapp none 1400; $ask = Start2 askapp ask 1300; Start-Sleep 4
-  Panel '^Memory,'; Shot panel
+  Panel; Shot panel
   'panel:'; All | ForEach-Object { "  [$($_.Current.Name)]" }
   Check (-not (All | Where-Object { $_.Current.Name -match 'nodeapp' })) 'a program without a window has no place to click'
   $row = Named '^plainapp$'; Check ($null -ne $row) 'a program with windows has one'
+  if ($row) { $q = $row.Current.BoundingRectangle; [M]::SetCursorPos([int]($q.X + 60), [int]($q.Y + 12)) | Out-Null; Start-Sleep 1; Shot hover }
   Left $row; Start-Sleep 2; $plain.Refresh(); Check (-not $plain.HasExited) 'the left button does nothing'
   Middle (Named '^plainapp$'); $null = $plain.WaitForExit(8000); Check $plain.HasExited 'the middle button closes both windows'
   Middle (Named '^askapp$'); Start-Sleep 7; $ask.Refresh(); Check (-not $ask.HasExited) 'one that asks to save is left alone'
   Check (-not (All | Where-Object { $_.Current.Name -match 'End task' })) '... and there is no talk of ending it'; Shot ask
   $ask.Kill()
   $hang = Start2 hangapp hang 1600; Start-Sleep 12
-  [M]::Dump('hangapp'); Panel '^Memory,'
+  [M]::Dump('hangapp'); Panel
   Middle (Named '^hangapp$'); Start-Sleep 2; Shot hung; $hang.Refresh(); Check (-not $hang.HasExited) 'one that hangs is not ended by the click'
   $end = Named 'End task'; Check ($null -ne $end) '... but there is a question'
   if ($end) { Left (Named 'Cancel'); Start-Sleep 1; $hang.Refresh(); Check (-not $hang.HasExited) 'Cancel leaves it'
-    Panel '^Memory,'; Middle (Named '^hangapp$'); Start-Sleep 2; Left (Named 'End task'); $null = $hang.WaitForExit(5000); Check $hang.HasExited 'End task ends it' }
+    Panel; Middle (Named '^hangapp$'); Start-Sleep 2; Left (Named 'End task'); $null = $hang.WaitForExit(5000); Check $hang.HasExited 'End task ends it' }
   if (-not $hang.HasExited) { $hang.Kill() }
   # Somebody clicks into the hanging window, and Windows puts a ghost in its place.
   $ghost = Start2 ghostapp hang 1600; Start-Sleep 4; 1..6 | ForEach-Object { [M]::SetCursorPos(150, 120) | Out-Null; [M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2 }
-  [M]::Dump('ghostapp'); Shot ghost; Panel '^Memory,'; Shot ghost-panel
+  [M]::Dump('ghostapp'); Shot ghost; Panel; Shot ghost-panel
   $g = Named '^ghostapp$'; Check ($null -ne $g) 'a ghost still has its line'
   if ($g) { Middle $g; Start-Sleep 2; $e = Named 'End task'; Check ($null -ne $e) '... and its question'; Shot ghost-question; if ($e) { Left $e; $null = $ghost.WaitForExit(5000); Check $ghost.HasExited 'and it ends' } }
   if (-not $ghost.HasExited) { $ghost.Kill() }
