@@ -63,6 +63,8 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// A program, by its path, that was asked to close and does not answer.
+    Hung(String),
     File(String),
     Bar,
     Power,
@@ -168,6 +170,9 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
+    /// A line about a program, by its path. Only the middle button does something there.
+    Program(String),
+    EndHung(String),
     EndTask(String),
     EndProcess(u32),
     Window(isize),
@@ -591,6 +596,16 @@ impl State {
             own
         }
     }
+    /// The windows of a program that may be closed from the panels, by its path and on all screens.
+    pub fn closable(&self, exe: &str) -> Vec<&os::wins::Win> {
+        let v: Vec<_> = self.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(exe)).collect();
+        if v.is_empty() {
+            return v;
+        }
+        let own = std::env::current_exe().unwrap_or_default();
+        let may = smooth_core::tasks::may_close(exe, &std::env::var("SystemRoot").unwrap_or_default(), &own.to_string_lossy());
+        v.into_iter().filter(|_| may).collect()
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -686,6 +701,18 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn a_program_is_closed_on_all_screens() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: Default::default(), accent: None });
+        let regedit = format!(r"{}\regedit.exe", std::env::var("SystemRoot").unwrap());
+        for (hwnd, exe, monitor) in [(10, r"C:\Apps\a.exe", 1), (11, r"c:\apps\A.exe", 2), (12, r"C:\Apps\b.exe", 1), (13, &regedit, 1), (14, "", 1)] {
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: exe.into(), pid: 1, minimized: false, monitor });
+        }
+        let of = |exe: &str| st.closable(exe).iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!(of(r"C:\Apps\a.exe"), [10, 11]);
+        // One without a window, and a part of Windows.
+        assert!(of(r"C:\Apps\node.exe").is_empty() && of(&regedit).is_empty());
     }
     #[test]
     fn a_holiday_lasts_all_day() {

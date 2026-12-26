@@ -186,6 +186,9 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
+        if st.cfg.bar.middle_click_closes && !st.closable(&p.exe).is_empty() {
+            ui.spot(r.inset(-8.0, 1.0), &st.app_name(&p.exe), 11.0, Act::Program(p.exe.clone()));
+        }
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);

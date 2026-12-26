@@ -208,6 +208,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-hung" => What::Menu(Menu::Hung(r"C:\Apps\Notes.exe".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),

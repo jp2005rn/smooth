@@ -348,6 +348,10 @@ pub fn close(h: isize) {
 pub fn hung(h: isize) -> bool {
     unsafe { IsHungAppWindow(hwnd(h)).as_bool() }
 }
+/// The process of a window, asked now, if it still is this program.
+pub fn pid_if(h: isize, exe: &str) -> Option<u32> {
+    Some(pid(hwnd(h))).filter(|p| process_path(*p).is_some_and(|e| e.eq_ignore_ascii_case(exe)))
+}
 /// The process that draws the desktop.
 pub fn is_shell(pid: u32) -> bool {
     let mut p = 0;

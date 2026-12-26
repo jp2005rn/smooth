@@ -38,7 +38,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Program(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -111,13 +111,13 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
-                pids.sort_unstable();
-                pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
-                }
+                let pids = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                self.end_all(pids, &id);
+            }
+            Act::EndHung(exe) => {
+                // It may have come back while the question was open, or be gone and its number be somebody else's.
+                let pids = self.st.closable(&exe).iter().filter(|w| wins::hung(w.hwnd)).filter_map(|w| wins::pid_if(w.hwnd, &exe)).collect();
+                self.end_all(pids, &exe);
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
@@ -428,6 +428,24 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Ask all windows of a program to close. Whether to end one that does not answer is for the user to say.
+    pub fn close_program(&mut self, exe: String, at: At) {
+        let v: Vec<isize> = self.st.closable(&exe).iter().map(|w| w.hwnd).collect();
+        for h in &v {
+            wins::close(*h);
+        }
+        if v.into_iter().any(wins::hung) {
+            self.act(Act::Open(What::Menu(Menu::Hung(exe))), at);
+        }
+    }
+    fn end_all(&mut self, mut pids: Vec<u32>, id: &str) {
+        pids.sort_unstable();
+        pids.dedup();
+        let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
+        if failed > 0 {
+            self.say(tr("Windows did not allow it"), &self.st.app_name(id));
+        }
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
