@@ -1,20 +1,64 @@
-name: gesture
+# Only for measuring branches of this fork. Never merged anywhere.
+name: measure
 on:
   push:
     branches: [medicao]
-permissions: { contents: read, actions: read }
-concurrency: { group: gesture, cancel-in-progress: true }
+permissions:
+  contents: read
+concurrency:
+  group: measure
+  cancel-in-progress: true
 jobs:
-  gesture:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 12
-    strategy: { fail-fast: false, matrix: { exe: [settings] } }
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: official, ref: 918c62f32fd497419b26319e62b2fb2949ce5cc8 }
+          - { name: meu, ref: meu }
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: registry-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p smooth-shell
+      - shell: bash
+        run: |
+          mkdir out && cp target/release/smooth.exe out/${{ matrix.name }}.exe
+          git rev-parse HEAD > out/${{ matrix.name }}.txt; rustc --version >> out/${{ matrix.name }}.txt
+          stat -c '%n %s' out/*.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: "exe-${{ matrix.name }}", path: out }
+  size:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: "exe-*", merge-multiple: true, run-id: 51980930605, github-token: "${{ github.token }}" }
+        with: { pattern: "exe-*", merge-multiple: true }
+      - run: |
+          base=$(stat -c %s official.exe)
+          for f in *.exe; do s=$(stat -c %s $f); echo "SIZE $f $s $((s-base)) $(head -1 ${f%.exe}.txt)"; done
+  idle:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [meu]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "exe-*", merge-multiple: true }
       - shell: powershell
-        run: powershell -ExecutionPolicy Bypass -File .github\settings.ps1 -Exe contrib.exe
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "gesture-${{ matrix.exe }}", path: shots, if-no-files-found: ignore }
+        env: { SCRIPT: "${{ vars.MEDIR }}" }
+        run: |
+          [IO.File]::WriteAllText("$PWD\medir.ps1", $env:SCRIPT.TrimStart([char]0xFEFF), [Text.UTF8Encoding]::new($true))
+          [IO.File]::WriteAllText("$PWD\c.toml", "[general]`nwelcomed = true`nupdates = false`nlanguage = `"pt`"`n")
+          powershell -ExecutionPolicy Bypass -File medir.ps1 -Config c.toml -A official.exe -B ${{ matrix.name }}.exe -Minutos 5 -Voltas 2
