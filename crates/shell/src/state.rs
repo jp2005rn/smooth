@@ -63,9 +63,13 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// A program, by its path, that was asked to close and does not answer.
+    Hung(String),
     File(String),
     Bar,
     Power,
+    /// The languages to choose from.
+    Language,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -138,6 +142,14 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
+/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Claude {
+    Off,
+    App,
+    Code,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -158,9 +170,13 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
+    /// A line about a program, by its path. Only the middle button does something there.
+    Program(String),
+    EndHung(String),
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -214,7 +230,7 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
-    ClaudeSetup,
+    Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -580,6 +596,16 @@ impl State {
             own
         }
     }
+    /// The windows of a program that may be closed from the panels, by its path and on all screens.
+    pub fn closable(&self, exe: &str) -> Vec<&os::wins::Win> {
+        let v: Vec<_> = self.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(exe)).collect();
+        if v.is_empty() {
+            return v;
+        }
+        let own = std::env::current_exe().unwrap_or_default();
+        let may = smooth_core::tasks::may_close(exe, &std::env::var("SystemRoot").unwrap_or_default(), &own.to_string_lossy());
+        v.into_iter().filter(|_| may).collect()
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -655,7 +681,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -677,8 +703,20 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn a_program_is_closed_on_all_screens() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: Default::default(), accent: None });
+        let regedit = format!(r"{}\regedit.exe", std::env::var("SystemRoot").unwrap());
+        for (hwnd, exe, monitor) in [(10, r"C:\Apps\a.exe", 1), (11, r"c:\apps\A.exe", 2), (12, r"C:\Apps\b.exe", 1), (13, &regedit, 1), (14, "", 1)] {
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: exe.into(), pid: 1, minimized: false, monitor });
+        }
+        let of = |exe: &str| st.closable(exe).iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!(of(r"C:\Apps\a.exe"), [10, 11]);
+        // One without a window, and a part of Windows.
+        assert!(of(r"C:\Apps\node.exe").is_empty() && of(&regedit).is_empty());
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
@@ -689,7 +727,7 @@ mod tests {
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);

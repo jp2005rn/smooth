@@ -49,6 +49,14 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// Whether a program in the list of the hungriest may be closed from there. Not a part of Windows, which could take
+/// the desktop along, and not Smooth (`own`). `windows` is the folder of Windows; without it nobody can tell, so none may.
+pub fn may_close(exe: &str, windows: &str, own: &str) -> bool {
+    let windows = windows.trim_end_matches('\\');
+    let part = || exe.get(..windows.len()).is_some_and(|p| p.eq_ignore_ascii_case(windows)) && exe[windows.len()..].starts_with('\\');
+    !exe.is_empty() && !windows.is_empty() && !part() && !exe.eq_ignore_ascii_case(own)
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -170,6 +178,18 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn neither_windows_nor_smooth_is_closed_from_a_list() {
+        let may = |exe| may_close(exe, r"C:\Windows", r"C:\Apps\smooth.exe");
+        assert!(may(r"C:\Apps\Notes.exe") && may(r"D:\Windows\game.exe"));
+        // Only the folder itself, not one that begins like it.
+        assert!(may(r"C:\Windows.old\app.exe") && may(r"C:\WindowsApps\app.exe"));
+        assert!(!may(r"C:\Windows\explorer.exe") && !may(r"c:\WINDOWS\System32\svchost.exe"));
+        assert!(!may(r"c:\apps\Smooth.exe") && !may(""));
+        // Letters longer than a byte at the place where the folder would end.
+        assert!(may("C:\\Windowśś.exe"));
+        assert!(!may_close(r"C:\Windows\regedit.exe", "C:\\Windows\\", "") && !may_close(r"C:\Apps\Notes.exe", "", ""));
     }
     #[test]
     fn steam_shortcuts_can_have_different_titles() {

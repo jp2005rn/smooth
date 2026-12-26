@@ -26,13 +26,19 @@ pub struct At {
 }
 
 impl App {
+    pub fn show_desktop(&mut self) {
+        self.close(false);
+        if !taskbar::toggle_desktop() {
+            self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Program(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -105,13 +111,13 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
-                pids.sort_unstable();
-                pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
-                }
+                let pids = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                self.end_all(pids, &id);
+            }
+            Act::EndHung(exe) => {
+                // It may have come back while the question was open, or be gone and its number be somebody else's.
+                let pids = self.st.closable(&exe).iter().filter(|w| wins::hung(w.hwnd)).filter_map(|w| wins::pid_if(w.hwnd, &exe)).collect();
+                self.end_all(pids, &exe);
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
@@ -122,8 +128,14 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
+                self.st.wins.retain(|x| x.hwnd != h);
+                self.st.switch.retain(|x| *x != h);
+                self.switch_all.retain(|x| *x != h);
+                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                self.dirty |= topic::ALL;
                 self.after(Tick::Windows, 200);
             }
 
@@ -210,7 +222,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -372,11 +384,17 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::ClaudeSetup => {
-                match crate::install::claude_setup() {
-                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Err(e) => self.say(tr("That did not work"), &e),
+            Act::Claude(to) => {
+                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
+                match &done {
+                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
+                    Ok(()) => {}
+                    Err(e) => self.say(tr("That did not work"), e),
                 }
+                if done.is_ok() || to == Claude::Off {
+                    self.set(|c| c.ai.claude = to != Claude::Off);
+                }
+                self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
@@ -410,6 +428,24 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Ask all windows of a program to close. Whether to end one that does not answer is for the user to say.
+    pub fn close_program(&mut self, exe: String, at: At) {
+        let v: Vec<isize> = self.st.closable(&exe).iter().map(|w| w.hwnd).collect();
+        for h in &v {
+            wins::close(*h);
+        }
+        if v.into_iter().any(wins::hung) {
+            self.act(Act::Open(What::Menu(Menu::Hung(exe))), at);
+        }
+    }
+    fn end_all(&mut self, mut pids: Vec<u32>, id: &str) {
+        pids.sort_unstable();
+        pids.dedup();
+        let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
+        if failed > 0 {
+            self.say(tr("Windows did not allow it"), &self.st.app_name(id));
+        }
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
@@ -467,7 +503,7 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
